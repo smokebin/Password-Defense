@@ -1377,7 +1377,7 @@ namespace ui
 
                 float iconX = rowMin.x + padX;
                 ImVec2 iconSz = ImGui::CalcTextSize(ICON_MDI_DATABASE);
-                sdl->AddText(ImVec2(iconX, cy - iconSz.y * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), ICON_MDI_DATABASE);
+                sdl->AddText(ImVec2(iconX, cy - iconSz.y * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), ICON_MDI_DATABASE);
 
                 float textX = iconX + iconSz.x + 10.0f;
                 sdl->AddText(ImVec2(textX, rowMin.y + 28.0f), ImGui::GetColorU32(ImGuiCol_Text), "Keep backups");
@@ -1758,7 +1758,7 @@ namespace ui
 
                 float iconX = rowMin.x + padX;
                 ImVec2 iconSz = ImGui::CalcTextSize(ICON_MDI_FORMAT_SIZE);
-                dl->AddText(ImVec2(iconX, cy - iconSz.y * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), ICON_MDI_FORMAT_SIZE);
+                dl->AddText(ImVec2(iconX, cy - iconSz.y * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), ICON_MDI_FORMAT_SIZE);
 
                 float textX = iconX + iconSz.x + 10.0f;
                 char fontSubBuf[32];
@@ -2352,7 +2352,7 @@ namespace ui
                 // Icon
                 float iconX = rowMin.x + padX;
                 ImVec2 iconSz = ImGui::CalcTextSize(ICON_MDI_CALENDAR_CLOCK);
-                sdl->AddText(ImVec2(iconX, cy - iconSz.y * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), ICON_MDI_CALENDAR_CLOCK);
+                sdl->AddText(ImVec2(iconX, cy - iconSz.y * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), ICON_MDI_CALENDAR_CLOCK);
 
                 // Title + subtitle
                 float textX = iconX + iconSz.x + 10.0f;
