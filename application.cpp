@@ -3808,6 +3808,10 @@ static void render_unlocked_screen()
         ofn.nMaxFile     = MAX_PATH;
         ofn.lpstrFilter  = "Vault Backup (*.lbdb)\0*.lbdb\0All Files\0*.*\0";
         ofn.nFilterIndex = 1;
+        // Open the picker on the app's backups folder so the user lands right on
+        // the .lbdb files instead of wherever Explorer was last.
+        std::string initDir = helpers::GetDefaultBackupDir();
+        if (!initDir.empty()) ofn.lpstrInitialDir = initDir.c_str();
         ofn.Flags        = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
         if (GetOpenFileNameA(&ofn))
             g_shell.footer_browse_backup_path = std::string(file);

@@ -1409,7 +1409,7 @@ namespace ui
 
             EndCategoryCard();
 
-            BeginCategoryCard("Local Backup Files", "Select a backup to restore");
+            BeginCategoryCard("Local Backup Files", "Create or restore local backups");
 
             {
                 SettingRowSpec row{};
