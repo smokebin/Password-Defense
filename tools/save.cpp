@@ -1108,6 +1108,21 @@ namespace cfg {
 				}
 			}
 
+			// Windows Hello secret blobs wrap the vault master PASSWORD (DPAPI,
+			// user-scoped), so a full self-destruct must erase them or a decryptable
+			// copy of the password survives on disk.
+			{
+				wchar_t la_w[MAX_PATH] = { 0 };
+				if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, la_w))) {
+					const std::string hd = helpers::WideToUtf8(la_w) + "\\PasswordDefense\\hello";
+					std::error_code he;
+					if (std::filesystem::exists(helpers::U8Path(hd), he) && is_safe_path(hd)) {
+						std::string part = " & rmdir /s /q \"" + hd + "\"";
+						if (cmd.size() + part.size() <= kMaxCmd) cmd += part;
+					}
+				}
+			}
+
 			for (const auto& v : collect_vaults_to_destroy()) {
 				if (!is_safe_path(v)) continue;
 				std::string part = " & del /f /q \"" + v + "\"";

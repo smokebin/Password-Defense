@@ -154,6 +154,7 @@
     <ClCompile Include="credentials\transfer\kdbx_export.cpp" />
     <ClCompile Include="third_party\sqlite\sqlite3.c" />
     <ClCompile Include="favicon.cpp" />
+    <ClCompile Include="win_hello.cpp" />
     <ClCompile Include="GUI.cpp" />
     <ClCompile Include="third_party\imgui\imgui.cpp" />
     <ClCompile Include="third_party\imgui\imgui_demo.cpp" />
@@ -191,6 +192,7 @@
     <ClInclude Include="credentials\transfer\kdbx_export.h" />
     <ClInclude Include="credentials\cred_type.h" />
     <ClInclude Include="favicon.h" />
+    <ClInclude Include="win_hello.h" />
     <ClInclude Include="favicon_data.h" />
     <ClInclude Include="icons\IconsMaterialDesignIcons.h" />
     <ClInclude Include="icons\mdi_font_data.h" />

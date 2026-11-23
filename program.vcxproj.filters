@@ -47,6 +47,9 @@
     <ClCompile Include="favicon.cpp">
       <Filter>gui</Filter>
     </ClCompile>
+    <ClCompile Include="win_hello.cpp">
+      <Filter>gui</Filter>
+    </ClCompile>
     <ClCompile Include="GUI.cpp">
       <Filter>gui</Filter>
     </ClCompile>
@@ -197,6 +200,9 @@
       <Filter>icons</Filter>
     </ClInclude>
     <ClInclude Include="favicon.h">
+      <Filter>gui</Filter>
+    </ClInclude>
+    <ClInclude Include="win_hello.h">
       <Filter>gui</Filter>
     </ClInclude>
     <ClInclude Include="favicon_data.h">

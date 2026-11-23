@@ -35,6 +35,7 @@
 #include "tools/utility.h"
 #include "tools/totp.h"
 #include "tools/save.h"          // Config persistence
+#include "win_hello.h"           // Windows Hello unlock
 #include "app_internal.h"     // Shared declarations for split TUs
 #include "theme_colors.h"
 #include "bridge/bridge_server.h"
@@ -3349,6 +3350,77 @@ static void render_locked_screen()
             ui::SetTooltipPadded("Select a vault first.");
         if (hasVault && !hasPw && ImGui::IsItemHovered(ImGuiHoveredFlags_Stationary))
             ImGui::SetTooltip("Enter your password.");
+    }
+
+    // ============================================================
+    // Windows Hello unlock option
+    // ============================================================
+    {
+        // Availability hits WinRT (spawns a thread), so probe it once.
+        static int s_hello_avail = -1;
+        if (s_hello_avail < 0) s_hello_avail = win_hello::IsAvailable() ? 1 : 0;
+        static bool s_hello_enroll = false;
+
+        if (s_hello_avail == 1)
+        {
+            // Enroll: the user ticked "remember" and the footer above just unlocked
+            // this frame — session_password is set, so store it now. Stored only after
+            // a successful password unlock, so we never persist a wrong password.
+            if (s_hello_enroll && v.unlocked && !v.vault_path.empty() &&
+                !v.session_password.empty() && !win_hello::HasSecret(v.vault_path))
+            {
+                win_hello::StoreSecret(v.vault_path, v.session_password);
+                s_hello_enroll = false;
+            }
+
+            if (!v.unlocked)
+            {
+                bool enrolled = !v.vault_path.empty() && win_hello::HasSecret(v.vault_path);
+                ImGui::Dummy(ImVec2(0, 4));
+                if (enrolled)
+                {
+                    float w = ImGui::GetContentRegionAvail().x - 80.0f;
+                    if (w < 120.0f) w = ImGui::GetContentRegionAvail().x;
+                    if (ui::StyledButton("##hello_unlock", ICON_MDI_FINGERPRINT "  Unlock with Windows Hello", ImVec2(w, 32)))
+                    {
+                        if (win_hello::Verify(L"Unlock your Password Defense vault"))
+                        {
+                            auto pw = win_hello::LoadSecret(v.vault_path);
+                            if (pw)
+                            {
+                                load_vault_from_disk(v.vault_path, *pw, v);
+                                sodium_memzero(pw->data(), pw->size());  // don't linger
+                                if (v.unlocked)
+                                {
+                                    sodium_memzero(s_pw[ti].data(), s_pw[ti].size());
+                                    s_pw[ti].clear();
+                                    cfg::_path = v.vault_path;
+                                    cfg::update_db_path();
+                                    cfg::add_recent_vault(v.vault_path);
+                                    rebuild_groups(g_shell, v.creds); rebuild_tags(g_shell, v.creds);
+                                    ui::ForgetVaultRowState(GetActiveVaultKey());
+                                }
+                                else
+                                {
+                                    // Stored secret no longer opens the vault (e.g. the
+                                    // master password changed) — drop it so we don't keep
+                                    // offering a dead credential.
+                                    win_hello::DeleteSecret(v.vault_path);
+                                    v.set_status("Saved Windows Hello sign-in is out of date \xE2\x80\x94 enter your password.", true);
+                                }
+                            }
+                        }
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Forget##hello"))
+                        win_hello::DeleteSecret(v.vault_path);
+                }
+                else
+                {
+                    ImGui::Checkbox2("Remember with Windows Hello", &s_hello_enroll);
+                }
+            }
+        }
     }
 
     {
