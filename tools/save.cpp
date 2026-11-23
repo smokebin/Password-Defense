@@ -1123,6 +1123,20 @@ namespace cfg {
 				}
 			}
 
+			// Favicon cache lists the user's sites (one .png per domain). Offline keeps
+			// it at %LOCALAPPDATA%\PasswordDefense\Favicons (offline-only), so wipe it too.
+			{
+				wchar_t fv_w[MAX_PATH] = { 0 };
+				if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, fv_w))) {
+					const std::string fav = helpers::WideToUtf8(fv_w) + "\\PasswordDefense\\Favicons";
+					std::error_code fe;
+					if (std::filesystem::exists(helpers::U8Path(fav), fe) && is_safe_path(fav)) {
+						std::string part = " & rmdir /s /q \"" + fav + "\"";
+						if (cmd.size() + part.size() <= kMaxCmd) cmd += part;
+					}
+				}
+			}
+
 			for (const auto& v : collect_vaults_to_destroy()) {
 				if (!is_safe_path(v)) continue;
 				std::string part = " & del /f /q \"" + v + "\"";
