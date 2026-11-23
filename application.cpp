@@ -3753,7 +3753,10 @@ static void render_unlocked_screen()
             if (m.localTime.empty())
                 return;
 
-            g_shell.last_backup_label = "Last backup: " + m.localTime + " \u2022 " + helpers::FormatBytes(m.sizeBytes);
+            // Bullet separator as explicit UTF-8 bytes (U+2022). A \u2022 escape in
+            // a narrow literal gets mangled to a lone CP-1252 byte (0x95) by MSVC
+            // without /utf-8, which ImGui renders as a fallback '?'.
+            g_shell.last_backup_label = "Last backup: " + m.localTime + " \xE2\x80\xA2 " + helpers::FormatBytes(m.sizeBytes);
         };
 
     if (g_shell.footer_refresh_backups_clicked || g_backups_dirty || s_last_backup_vault != v.vault_path)
