@@ -16,6 +16,11 @@ namespace win_hello {
 bool IsAvailable();
 
 // Show the Hello prompt. Returns true only when the user is verified.
+// NOTE: intentionally an *unowned* WinRT consent dialog. Parenting it to our
+// HWND (RequestVerificationForWindowAsync) deadlocks: the broker drives the
+// owner window via cross-thread messages while our UI thread is blocked waiting
+// on the prompt. The caller instead drops "always on top" + AllowSetForeground
+// so the dialog isn't buried. See win-hello-topmost-dialog-freeze note.
 bool Verify(const std::wstring& message);
 
 // Store `secret` for `vault_id`, DPAPI-encrypted. False on failure.

@@ -52,6 +52,10 @@ namespace ui
         const float spacing = 8.0f;
         const float fadeTime = 0.25f;
         const float cornerRadius = 6.0f;
+        const float minToastW = 120.0f;
+        const float maxToastW = ImMax(minToastW, io.DisplaySize.x * 0.40f);
+        const float iconArea = 32.0f;   // left icon + gap before text
+        const float rightPad = 14.0f;   // padding after text
 
         const float rightEdge = io.DisplaySize.x - padding;   // toasts right-anchored; each sized to its own text
         float currentY = io.DisplaySize.y - padding;
@@ -77,9 +81,20 @@ namespace ui
 
             currentY -= toastH;
 
-            // width fits the text: icon zone (text starts at +32) + text + 14px right pad, min 120
-            const float textW = ImGui::CalcTextSize(t.message.c_str()).x;
-            const float toastW = ImMax(120.0f, 32.0f + textW + 14.0f);
+            // Fit the message into a capped width so long titles/paths can't run off
+            // the left edge; ellipsize anything past the cap.
+            const float maxTextW = maxToastW - iconArea - rightPad;
+            std::string msg = t.message;
+            if (ImGui::CalcTextSize(msg.c_str()).x > maxTextW) {
+                const float ellW = ImGui::CalcTextSize("...").x;
+                while (!msg.empty() && ImGui::CalcTextSize(msg.c_str()).x + ellW > maxTextW)
+                    msg.pop_back();
+                // don't leave a split UTF-8 multibyte sequence
+                while (!msg.empty() && ((unsigned char)msg.back() & 0xC0) == 0x80)
+                    msg.pop_back();
+                msg += "...";
+            }
+            const float toastW = ImClamp(iconArea + ImGui::CalcTextSize(msg.c_str()).x + rightPad, minToastW, maxToastW);
             const float startX = rightEdge - toastW;
 
             ImU32 bgColor = GetToastColor(t.type);
@@ -94,8 +109,8 @@ namespace ui
             ImVec2 iconPos(startX + 10.0f, currentY + (toastH - ImGui::GetTextLineHeight()) * 0.5f);
             dl->AddText(iconPos, textCol, icon);
 
-            ImVec2 textPos(startX + 32.0f, currentY + (toastH - ImGui::GetTextLineHeight()) * 0.5f);
-            dl->AddText(textPos, textCol, t.message.c_str());
+            ImVec2 textPos(startX + iconArea, currentY + (toastH - ImGui::GetTextLineHeight()) * 0.5f);
+            dl->AddText(textPos, textCol, msg.c_str());
 
             currentY -= spacing;
         }
@@ -258,7 +273,7 @@ namespace ui
             float totalBtnW = btnW * 2 + 8.0f;
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (modalW - totalBtnW) * 0.5f - 8.0f);
 
-            if (StyledButton("##reprompt_cancel", "Cancel", ImVec2(btnW, btnH)) || escape_pressed) {
+            if (StyledButtonLight("##reprompt_cancel", "Cancel", ImVec2(btnW, btnH)) || escape_pressed) {
                 g_reprompt_pending = RepromptAction::None;
                 g_reprompt_password_buf.clear();
                 g_reprompt_error.clear();
@@ -270,7 +285,7 @@ namespace ui
 
             bool can_submit = !g_reprompt_password_buf.empty() && !g_reprompt_locked_out;
             ImGui::BeginDisabled(!can_submit);
-            if ((StyledButton("##reprompt_confirm", "Confirm", ImVec2(btnW, btnH)) || submit_shortcut) && can_submit) {
+            if ((StyledButtonLight("##reprompt_confirm", "Confirm", ImVec2(btnW, btnH)) || submit_shortcut) && can_submit) {
                 if (g_reprompt_password_buf == g_reprompt_master_password) {
                     g_reprompt_approved = g_reprompt_pending;
                     g_reprompt_pending = RepromptAction::None;
@@ -918,7 +933,7 @@ namespace ui
             {
                 float btnW = 70;
                 ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - btnW);
-                if (StyledButton("##copy_recovery", "Copy", ImVec2(btnW, 28)))
+                if (StyledButtonLight("##copy_recovery", "Copy", ImVec2(btnW, 28)))
                 {
                     ImGui::SetClipboardText(s.recovery_key_display.c_str());
                     ShowToast("Recovery key copied", ToastType::Info);
@@ -939,7 +954,7 @@ namespace ui
 
                 bool disabled = !s_ack;
                 if (disabled) ImGui::BeginDisabled();
-                if (StyledButton("##recovery_continue", "Continue", ImVec2(btnW, 32)))
+                if (StyledButtonLight("##recovery_continue", "Continue", ImVec2(btnW, 32)))
                 {
                     memset(s.recovery_key_display.data(), 0, s.recovery_key_display.size());
                     s.recovery_key_display.clear();

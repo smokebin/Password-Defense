@@ -10,6 +10,8 @@
 
 // Defined in application.cpp
 extern std::vector<uint8_t> Get2FAMasterKey();
+extern std::string GetActiveVaultPath();
+extern const std::string& GetActiveVaultSessionPassword();
 extern void ReloadVaultCredentials();
 extern void NotePermanentlyDeleted(const std::string& uuid);
 extern bool FlushVaultBeforeDbOp();

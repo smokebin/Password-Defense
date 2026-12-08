@@ -462,6 +462,11 @@ const std::vector<Credential>& GetActiveVaultCreds()
     return ActiveVault().creds;
 }
 
+// Settings (Session Security card) enrolls Windows Hello, which needs the active
+// vault's path + plaintext master password while it's unlocked.
+std::string GetActiveVaultPath() { return ActiveVault().vault_path; }
+const std::string& GetActiveVaultSessionPassword() { return ActiveVault().session_password; }
+
 static uint32_t GetVaultKey(const VaultTab& tab)
 {
     // prefer path-based key so identity survives tab reorder; fall back to stable tab_id
@@ -2419,7 +2424,7 @@ static void RenderConflictModal()
         ImGui::Dummy(ImVec2(0, 10));
 
         const float bw = 120.0f;
-        if (ui::StyledButton("##conflict_reload", "Reload", ImVec2(bw, 32.0f)))
+        if (ui::StyledButtonLight("##conflict_reload", "Reload", ImVec2(bw, 32.0f)))
         {
             std::string pw = v.session_password;
             std::string path = v.vault_path;
@@ -2433,7 +2438,7 @@ static void RenderConflictModal()
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::StyledButton("##conflict_overwrite", "Overwrite", ImVec2(bw, 32.0f)))
+        if (ui::StyledButtonLight("##conflict_overwrite", "Overwrite", ImVec2(bw, 32.0f)))
         {
             vault_db::close();           // drop stale handle to the changed file
             g_conflict_force_save = true;
@@ -2443,7 +2448,7 @@ static void RenderConflictModal()
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::StyledButton("##conflict_cancel", "Cancel", ImVec2(bw, 32.0f)))
+        if (ui::StyledButtonLight("##conflict_cancel", "Cancel", ImVec2(bw, 32.0f)))
         {
             capture_disk_stamp(v);       // accept current on-disk stamp; stop nagging
             g_vault_conflict = false;
@@ -2857,12 +2862,12 @@ static void render_locked_screen()
         float btnW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
         if (!canVerify) ImGui::BeginDisabled();
-        bool verify = ui::StyledButton("##tofa_verify", "Verify", ImVec2(btnW, 34.0f));
+        bool verify = ui::StyledButtonLight("##tofa_verify", "Verify", ImVec2(btnW, 34.0f));
         if (!canVerify) ImGui::EndDisabled();
 
         ImGui::SameLine();
 
-        if (ui::StyledButton("##tofa_cancel", "Cancel", ImVec2(btnW, 34.0f)))
+        if (ui::StyledButtonLight("##tofa_cancel", "Cancel", ImVec2(btnW, 34.0f)))
         {
             s_tofa_code.clear();
             vault_db::close();
@@ -3355,69 +3360,74 @@ static void render_locked_screen()
     // ============================================================
     // Windows Hello unlock option
     // ============================================================
+    // Enroll / disable now lives in Settings -> Session Security. The lock screen
+    // only offers the unlock action for an already-enrolled vault.
     {
         // Availability hits WinRT (spawns a thread), so probe it once.
         static int s_hello_avail = -1;
         if (s_hello_avail < 0) s_hello_avail = win_hello::IsAvailable() ? 1 : 0;
-        static bool s_hello_enroll = false;
 
-        if (s_hello_avail == 1)
+        if (s_hello_avail == 1 && !v.unlocked)
         {
-            // Enroll: the user ticked "remember" and the footer above just unlocked
-            // this frame — session_password is set, so store it now. Stored only after
-            // a successful password unlock, so we never persist a wrong password.
-            if (s_hello_enroll && v.unlocked && !v.vault_path.empty() &&
-                !v.session_password.empty() && !win_hello::HasSecret(v.vault_path))
+            bool enrolled = !v.vault_path.empty() && win_hello::HasSecret(v.vault_path);
+            if (enrolled)
             {
-                win_hello::StoreSecret(v.vault_path, v.session_password);
-                s_hello_enroll = false;
-            }
-
-            if (!v.unlocked)
-            {
-                bool enrolled = !v.vault_path.empty() && win_hello::HasSecret(v.vault_path);
                 ImGui::Dummy(ImVec2(0, 4));
-                if (enrolled)
+                float w = ImGui::GetContentRegionAvail().x;
+                if (ui::StyledButton("##hello_unlock", ICON_MDI_FINGERPRINT "  Unlock with Windows Hello", ImVec2(w, 32)))
                 {
-                    float w = ImGui::GetContentRegionAvail().x - 80.0f;
-                    if (w < 120.0f) w = ImGui::GetContentRegionAvail().x;
-                    if (ui::StyledButton("##hello_unlock", ICON_MDI_FINGERPRINT "  Unlock with Windows Hello", ImVec2(w, 32)))
+                    // The Hello prompt is an unowned system dialog. Drop "always
+                    // on top" for its duration so a topmost main window can't bury
+                    // it (which looked like a freeze), and let the broker process
+                    // take the foreground so it pops to the front on its own.
+                    // (Parenting it to our HWND instead deadlocks - see win_hello.h.)
+                    const bool was_topmost = g_shell.always_on_top;
+                    if (was_topmost)
+                        ::SetWindowPos(render::hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    // AllowSetForegroundWindow grants only a single foreground
+                    // steal, so a wrong-PIN *reprompt* would open behind us. Our UI
+                    // thread is blocked for the whole prompt, so we can't re-grant
+                    // between tries - instead drop the system foreground-lock
+                    // timeout to 0 for the duration (restored after) so EVERY
+                    // (re)prompt can come forward.
+                    DWORD prev_fg_timeout = 0;
+                    ::SystemParametersInfoW(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, &prev_fg_timeout, 0);
+                    ::SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, (PVOID)0, SPIF_SENDCHANGE);
+                    ::AllowSetForegroundWindow(ASFW_ANY);
+                    const bool verified = win_hello::Verify(L"Unlock your Password Defense vault");
+                    ::SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0,
+                                            (PVOID)(UINT_PTR)prev_fg_timeout, SPIF_SENDCHANGE);
+                    if (was_topmost)
+                        ::SetWindowPos(render::hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    if (verified)
                     {
-                        if (win_hello::Verify(L"Unlock your Password Defense vault"))
+                        auto pw = win_hello::LoadSecret(v.vault_path);
+                        if (pw)
                         {
-                            auto pw = win_hello::LoadSecret(v.vault_path);
-                            if (pw)
+                            load_vault_from_disk(v.vault_path, *pw, v);
+                            sodium_memzero(pw->data(), pw->size());  // don't linger
+                            if (v.unlocked)
                             {
-                                load_vault_from_disk(v.vault_path, *pw, v);
-                                sodium_memzero(pw->data(), pw->size());  // don't linger
-                                if (v.unlocked)
-                                {
-                                    sodium_memzero(s_pw[ti].data(), s_pw[ti].size());
-                                    s_pw[ti].clear();
-                                    cfg::_path = v.vault_path;
-                                    cfg::update_db_path();
-                                    cfg::add_recent_vault(v.vault_path);
-                                    rebuild_groups(g_shell, v.creds); rebuild_tags(g_shell, v.creds);
-                                    ui::ForgetVaultRowState(GetActiveVaultKey());
-                                }
-                                else
-                                {
-                                    // Stored secret no longer opens the vault (e.g. the
-                                    // master password changed) — drop it so we don't keep
-                                    // offering a dead credential.
-                                    win_hello::DeleteSecret(v.vault_path);
-                                    v.set_status("Saved Windows Hello sign-in is out of date \xE2\x80\x94 enter your password.", true);
-                                }
+                                sodium_memzero(s_pw[ti].data(), s_pw[ti].size());
+                                s_pw[ti].clear();
+                                cfg::_path = v.vault_path;
+                                cfg::update_db_path();
+                                cfg::add_recent_vault(v.vault_path);
+                                rebuild_groups(g_shell, v.creds); rebuild_tags(g_shell, v.creds);
+                                ui::ForgetVaultRowState(GetActiveVaultKey());
+                            }
+                            else
+                            {
+                                // Stored secret no longer opens the vault (e.g. the master
+                                // password changed) - drop it so we don't keep offering a
+                                // dead credential.
+                                win_hello::DeleteSecret(v.vault_path);
+                                v.set_status("Saved Windows Hello sign-in is out of date — enter your password.", true);
                             }
                         }
                     }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Forget##hello"))
-                        win_hello::DeleteSecret(v.vault_path);
-                }
-                else
-                {
-                    ImGui::Checkbox2("Remember with Windows Hello", &s_hello_enroll);
                 }
             }
         }
@@ -3487,7 +3497,7 @@ static void render_locked_screen()
 
                 bool canRecover = !s_recovery_input.empty() && !v.vault_path.empty();
                 if (!canRecover) ImGui::BeginDisabled();
-                bool clickRecover = ui::StyledButton("##recover_btn", "Recover", ImVec2(btnW, 34.0f));
+                bool clickRecover = ui::StyledButtonLight("##recover_btn", "Recover", ImVec2(btnW, 34.0f));
                 if (!canRecover) ImGui::EndDisabled();
 
                 if ((enterRec && canRecover) || clickRecover)
@@ -4011,12 +4021,12 @@ static void render_unlocked_screen()
 
     {
         static bool    s_pwm_export_modal = false;
-        static char    s_pwm_export_pw1[256] = {};
-        static char    s_pwm_export_pw2[256] = {};
+        static std::string s_pwm_export_pw1;
+        static std::string s_pwm_export_pw2;
         static std::string s_pwm_export_error;
 
         static bool    s_pwm_import_modal = false;
-        static char    s_pwm_import_pw[256] = {};
+        static std::string s_pwm_import_pw;
         static std::string s_pwm_import_path;
         static std::string s_pwm_import_error;
 
@@ -4026,9 +4036,10 @@ static void render_unlocked_screen()
             if (ConfirmExportIncomplete(v))
             {
                 s_pwm_export_modal = true;
-                sodium_memzero(s_pwm_export_pw1, sizeof(s_pwm_export_pw1));
-                sodium_memzero(s_pwm_export_pw2, sizeof(s_pwm_export_pw2));
+                unlock_and_zero_string(s_pwm_export_pw1);
+                unlock_and_zero_string(s_pwm_export_pw2);
                 s_pwm_export_error.clear();
+                g_shell.settings_modal_open = false;   // close Settings first — this modal is a sibling top-level popup (flashes behind it otherwise)
                 ImGui::OpenPopup("Export PWM###pwm_export_modal");
             }
         }
@@ -4063,15 +4074,13 @@ static void render_unlocked_screen()
 
                 const float fieldW = ImGui::GetContentRegionAvail().x;
 
-                ImGui::TextDisabled("Export Password");
                 ImGui::SetNextItemWidth(fieldW);
-                ImGui::InputText("##pwm_export_pw1", s_pwm_export_pw1, sizeof(s_pwm_export_pw1), ImGuiInputTextFlags_Password);
+                ui::InputTextPasswordReveal("File Password##pwm_export_pw1", &s_pwm_export_pw1);
 
                 ImGui::Dummy(ImVec2(0, 4));
 
-                ImGui::TextDisabled("Confirm Password");
                 ImGui::SetNextItemWidth(fieldW);
-                ImGui::InputText("##pwm_export_pw2", s_pwm_export_pw2, sizeof(s_pwm_export_pw2), ImGuiInputTextFlags_Password);
+                ui::InputTextPasswordReveal("Confirm Password##pwm_export_pw2", &s_pwm_export_pw2);
 
                 if (!s_pwm_export_error.empty()) {
                     ImGui::Dummy(ImVec2(0, 8));
@@ -4087,10 +4096,10 @@ static void render_unlocked_screen()
                 float totalBtnW = btnW * 2 + 8.0f;
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + fieldW - totalBtnW);
 
-                if (ImGui::Button("Cancel", ImVec2(btnW, btnH)) || escape_pressed)
+                if (ui::StyledButtonLight("##pwm_export_cancel", "Cancel", ImVec2(btnW, btnH)) || escape_pressed)
                 {
-                    sodium_memzero(s_pwm_export_pw1, sizeof(s_pwm_export_pw1));
-                    sodium_memzero(s_pwm_export_pw2, sizeof(s_pwm_export_pw2));
+                    unlock_and_zero_string(s_pwm_export_pw1);
+                    unlock_and_zero_string(s_pwm_export_pw2);
                     s_pwm_export_error.clear();
                     s_pwm_export_modal = false;
                     ImGui::CloseCurrentPopup();
@@ -4099,10 +4108,10 @@ static void render_unlocked_screen()
                 ImGui::SameLine(0, 8.0f);
 
                 bool can_submit = s_pwm_export_pw1[0] != '\0';
-                bool pw_match = (strcmp(s_pwm_export_pw1, s_pwm_export_pw2) == 0);
+                bool pw_match = (s_pwm_export_pw1 == s_pwm_export_pw2);
 
                 if (!can_submit) ImGui::BeginDisabled();
-                bool do_export = ImGui::Button("Export", ImVec2(btnW, btnH)) || (submit_shortcut && can_submit);
+                bool do_export = ui::StyledButtonLight("##pwm_export_ok", "Export", ImVec2(btnW, btnH)) || (submit_shortcut && can_submit);
                 if (!can_submit) ImGui::EndDisabled();
 
                 if (do_export && can_submit)
@@ -4114,8 +4123,8 @@ static void render_unlocked_screen()
                         if (!path.empty())
                         {
                             auto result = pwm_file::export_pwm(v.creds, std::string(s_pwm_export_pw1), path.c_str());
-                            sodium_memzero(s_pwm_export_pw1, sizeof(s_pwm_export_pw1));
-                            sodium_memzero(s_pwm_export_pw2, sizeof(s_pwm_export_pw2));
+                            unlock_and_zero_string(s_pwm_export_pw1);
+                            unlock_and_zero_string(s_pwm_export_pw2);
 
                             if (result.ok) {
                                 char msg[128];
@@ -4136,14 +4145,18 @@ static void render_unlocked_screen()
 
             if (!modal_open)
             {
-                sodium_memzero(s_pwm_export_pw1, sizeof(s_pwm_export_pw1));
-                sodium_memzero(s_pwm_export_pw2, sizeof(s_pwm_export_pw2));
+                unlock_and_zero_string(s_pwm_export_pw1);
+                unlock_and_zero_string(s_pwm_export_pw2);
                 s_pwm_export_error.clear();
                 s_pwm_export_modal = false;
             }
 
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(2);
+
+            // Modal just closed → return to the Settings page it was launched from.
+            if (!s_pwm_export_modal)
+                g_shell.settings_modal_open = true;
         }
 
         if (g_shell.import_pwm_clicked)
@@ -4153,8 +4166,9 @@ static void render_unlocked_screen()
             if (!s_pwm_import_path.empty())
             {
                 s_pwm_import_modal = true;
-                sodium_memzero(s_pwm_import_pw, sizeof(s_pwm_import_pw));
+                unlock_and_zero_string(s_pwm_import_pw);
                 s_pwm_import_error.clear();
+                g_shell.settings_modal_open = false;   // close Settings first — this modal is a sibling top-level popup (flashes behind it otherwise)
                 ImGui::OpenPopup("Import PWM###pwm_import_modal");
             }
         }
@@ -4189,9 +4203,8 @@ static void render_unlocked_screen()
 
                 const float fieldW = ImGui::GetContentRegionAvail().x;
 
-                ImGui::TextDisabled("Export Password");
                 ImGui::SetNextItemWidth(fieldW);
-                ImGui::InputText("##pwm_import_pw", s_pwm_import_pw, sizeof(s_pwm_import_pw), ImGuiInputTextFlags_Password);
+                ui::InputTextPasswordReveal("File Password##pwm_import_pw", &s_pwm_import_pw);
 
                 if (!s_pwm_import_error.empty()) {
                     ImGui::Dummy(ImVec2(0, 8));
@@ -4209,7 +4222,7 @@ static void render_unlocked_screen()
 
                 if (ImGui::Button("Cancel", ImVec2(btnW, btnH)) || escape_pressed)
                 {
-                    sodium_memzero(s_pwm_import_pw, sizeof(s_pwm_import_pw));
+                    unlock_and_zero_string(s_pwm_import_pw);
                     s_pwm_import_error.clear();
                     s_pwm_import_path.clear();
                     s_pwm_import_modal = false;
@@ -4227,7 +4240,7 @@ static void render_unlocked_screen()
                 if (do_import && can_submit)
                 {
                     auto result = pwm_file::import_pwm(std::string(s_pwm_import_pw), s_pwm_import_path);
-                    sodium_memzero(s_pwm_import_pw, sizeof(s_pwm_import_pw));
+                    unlock_and_zero_string(s_pwm_import_pw);
 
                     if (result.ok)
                     {
@@ -4284,7 +4297,7 @@ static void render_unlocked_screen()
 
             if (!modal_open)
             {
-                sodium_memzero(s_pwm_import_pw, sizeof(s_pwm_import_pw));
+                unlock_and_zero_string(s_pwm_import_pw);
                 s_pwm_import_error.clear();
                 s_pwm_import_path.clear();
                 s_pwm_import_modal = false;
@@ -4292,13 +4305,17 @@ static void render_unlocked_screen()
 
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(2);
+
+            // Modal just closed → return to the Settings page it was launched from.
+            if (!s_pwm_import_modal)
+                g_shell.settings_modal_open = true;
         }
     }
 
     {
         static bool    s_kdbx_export_modal = false;
-        static char    s_kdbx_export_pw1[256] = {};
-        static char    s_kdbx_export_pw2[256] = {};
+        static std::string s_kdbx_export_pw1;
+        static std::string s_kdbx_export_pw2;
         static std::string s_kdbx_export_error;
 
         if (g_shell.export_kdbx_clicked)
@@ -4307,9 +4324,10 @@ static void render_unlocked_screen()
             if (ConfirmExportIncomplete(v))
             {
                 s_kdbx_export_modal = true;
-                sodium_memzero(s_kdbx_export_pw1, sizeof(s_kdbx_export_pw1));
-                sodium_memzero(s_kdbx_export_pw2, sizeof(s_kdbx_export_pw2));
+                unlock_and_zero_string(s_kdbx_export_pw1);
+                unlock_and_zero_string(s_kdbx_export_pw2);
                 s_kdbx_export_error.clear();
+                g_shell.settings_modal_open = false;   // close Settings first — this modal is a sibling top-level popup (flashes behind it otherwise)
                 ImGui::OpenPopup("Export KDBX###kdbx_export_modal");
             }
         }
@@ -4344,15 +4362,13 @@ static void render_unlocked_screen()
 
                 const float fieldW = ImGui::GetContentRegionAvail().x;
 
-                ImGui::TextDisabled("Export Password");
                 ImGui::SetNextItemWidth(fieldW);
-                ImGui::InputText("##kdbx_export_pw1", s_kdbx_export_pw1, sizeof(s_kdbx_export_pw1), ImGuiInputTextFlags_Password);
+                ui::InputTextPasswordReveal("File Password##kdbx_export_pw1", &s_kdbx_export_pw1);
 
                 ImGui::Dummy(ImVec2(0, 4));
 
-                ImGui::TextDisabled("Confirm Password");
                 ImGui::SetNextItemWidth(fieldW);
-                ImGui::InputText("##kdbx_export_pw2", s_kdbx_export_pw2, sizeof(s_kdbx_export_pw2), ImGuiInputTextFlags_Password);
+                ui::InputTextPasswordReveal("Confirm Password##kdbx_export_pw2", &s_kdbx_export_pw2);
 
                 if (!s_kdbx_export_error.empty()) {
                     ImGui::Dummy(ImVec2(0, 8));
@@ -4368,10 +4384,10 @@ static void render_unlocked_screen()
                 float totalBtnW = btnW * 2 + 8.0f;
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + fieldW - totalBtnW);
 
-                if (ImGui::Button("Cancel", ImVec2(btnW, btnH)) || escape_pressed)
+                if (ui::StyledButtonLight("##kdbx_export_cancel", "Cancel", ImVec2(btnW, btnH)) || escape_pressed)
                 {
-                    sodium_memzero(s_kdbx_export_pw1, sizeof(s_kdbx_export_pw1));
-                    sodium_memzero(s_kdbx_export_pw2, sizeof(s_kdbx_export_pw2));
+                    unlock_and_zero_string(s_kdbx_export_pw1);
+                    unlock_and_zero_string(s_kdbx_export_pw2);
                     s_kdbx_export_error.clear();
                     s_kdbx_export_modal = false;
                     ImGui::CloseCurrentPopup();
@@ -4380,10 +4396,10 @@ static void render_unlocked_screen()
                 ImGui::SameLine(0, 8.0f);
 
                 bool can_submit = s_kdbx_export_pw1[0] != '\0';
-                bool pw_match = (strcmp(s_kdbx_export_pw1, s_kdbx_export_pw2) == 0);
+                bool pw_match = (s_kdbx_export_pw1 == s_kdbx_export_pw2);
 
                 if (!can_submit) ImGui::BeginDisabled();
-                bool do_export = ImGui::Button("Export", ImVec2(btnW, btnH)) || (submit_shortcut && can_submit);
+                bool do_export = ui::StyledButtonLight("##kdbx_export_ok", "Export", ImVec2(btnW, btnH)) || (submit_shortcut && can_submit);
                 if (!can_submit) ImGui::EndDisabled();
 
                 if (do_export && can_submit)
@@ -4395,8 +4411,8 @@ static void render_unlocked_screen()
                         if (!path.empty())
                         {
                             auto result = kdbx_export::export_kdbx(v.creds, std::string(s_kdbx_export_pw1), path.c_str());
-                            sodium_memzero(s_kdbx_export_pw1, sizeof(s_kdbx_export_pw1));
-                            sodium_memzero(s_kdbx_export_pw2, sizeof(s_kdbx_export_pw2));
+                            unlock_and_zero_string(s_kdbx_export_pw1);
+                            unlock_and_zero_string(s_kdbx_export_pw2);
 
                             if (result.ok) {
                                 char msg[128];
@@ -4417,14 +4433,18 @@ static void render_unlocked_screen()
 
             if (!modal_open)
             {
-                sodium_memzero(s_kdbx_export_pw1, sizeof(s_kdbx_export_pw1));
-                sodium_memzero(s_kdbx_export_pw2, sizeof(s_kdbx_export_pw2));
+                unlock_and_zero_string(s_kdbx_export_pw1);
+                unlock_and_zero_string(s_kdbx_export_pw2);
                 s_kdbx_export_error.clear();
                 s_kdbx_export_modal = false;
             }
 
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(2);
+
+            // Modal just closed → return to the Settings page it was launched from.
+            if (!s_kdbx_export_modal)
+                g_shell.settings_modal_open = true;
         }
     }
 

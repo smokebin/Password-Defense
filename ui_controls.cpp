@@ -1,6 +1,7 @@
 // ui_controls.cpp — list controls, sort/view dropdowns, selection toolbar, settings page
 #include "ui_internal.h"
 #include "bridge/bridge_server.h"
+#include "win_hello.h"
 
 namespace ui
 {
@@ -1937,6 +1938,84 @@ namespace ui
                 }
             }
 
+            // Windows Hello — enroll/disable lives here (not the lock screen). Enabling
+            // stores the master password DPAPI-wrapped; disabling deletes the blob.
+            {
+                static int s_hello_avail = -1;
+                if (s_hello_avail < 0) s_hello_avail = win_hello::IsAvailable() ? 1 : 0;
+                if (s_hello_avail == 1)
+                {
+                    DrawRowDivider();
+                    const std::string vpath = GetActiveVaultPath();
+                    const bool enrolled = !vpath.empty() && win_hello::HasSecret(vpath);
+
+                    SettingRowSpec row{};
+                    row.id = ImGui::GetID("hello_toggle");
+                    row.title = "Windows Hello";
+                    row.subtitle = enrolled ? "Unlock this vault with Windows Hello"
+                                            : "Store password to unlock with Hello";
+                    row.leftIcon = ICON_MDI_FINGERPRINT;
+                    row.rightType = SettingRightType::Button;
+                    row.buttonLabel = enrolled ? "Disable" : "Enable";
+
+                    auto result = RenderSettingRow(row, &g_settings_selected_row, 54.0f);
+                    if (result.action_used)
+                    {
+                        if (enrolled)
+                        {
+                            win_hello::DeleteSecret(vpath);
+                            ShowToast("Windows Hello disabled", ToastType::Info);
+                        }
+                        else
+                        {
+                            ImGui::OpenPopup("Store password on this device?###hello_enroll_modal");
+                        }
+                    }
+
+                    // Confirm-on-enable modal (nested in Settings, like the 2FA modals).
+                    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+                    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+                    ImGui::SetNextWindowSizeConstraints(ImVec2(360, 0), ImVec2(360, FLT_MAX));
+                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+                    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, colors::DimOverlay);
+                    bool modal_open = true;
+                    if (ImGui::BeginPopupModal("Store password on this device?###hello_enroll_modal", &modal_open,
+                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove))
+                    {
+                        bool escape_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
+
+                        ImGui::TextUnformatted(ICON_MDI_SHIELD_KEY "  Store password on this device?");
+                        ImGui::Dummy(ImVec2(0, 8));
+
+                        ImGui::TextWrapped(
+                            "Windows Hello will keep your master password on this PC, encrypted to your "
+                            "Windows account. Anyone who can sign into your Windows account - or run software "
+                            "as you - could then unlock this vault without your master password.");
+                        ImGui::Dummy(ImVec2(0, 6));
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                        ImGui::TextWrapped("This is the usual trade-off for biometric unlock. Leave it off to keep your password only in your head.");
+                        ImGui::PopStyleColor();
+                        ImGui::Dummy(ImVec2(0, 12));
+
+                        float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+                        if (StyledButtonLight("##hello_enroll_ok", "Enable", ImVec2(bw, 34.0f)))
+                        {
+                            if (!vpath.empty())
+                                win_hello::StoreSecret(vpath, GetActiveVaultSessionPassword());
+                            ShowToast("Windows Hello enabled", ToastType::Success);
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::SameLine();
+                        if (StyledButtonLight("##hello_enroll_cancel", "Cancel", ImVec2(bw, 34.0f)) || escape_pressed)
+                            ImGui::CloseCurrentPopup();
+
+                        ImGui::EndPopup();
+                    }
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor();
+                }
+            }
+
             EndCategoryCard();
 
             BeginCategoryCard("Vault Two-Factor Authentication", "Require a code to open this vault");
@@ -2283,6 +2362,44 @@ namespace ui
                         favicon::ClearCache();
                         s_np_stats = favicon::GetCacheStats();
                     }
+                }
+
+                DrawRowDivider();
+
+                // Sync subsection — own labeled header (accent, like "How It Works")
+                // so it doesn't read as a caption for the favicon row above.
+                // Body stays plain grey: blunt, not a sales pitch.
+                {
+                    const float padX = 18.0f;
+                    const float rightMargin = 16.0f;
+                    const float wrapWidth = ImGui::GetContentRegionAvail().x - rightMargin;
+
+                    ImGui::Dummy(ImVec2(0, 4.0f));
+                    ImGui::Indent(padX);
+
+                    ImGui::PushFont(render::FontRegular);
+                    ImGui::PushStyleColor(ImGuiCol_Text, IsDarkTheme() ? ImVec4(0.45f, 0.78f, 1.0f, 1.0f) : ImVec4(0.12f, 0.45f, 0.85f, 1.0f));
+                    ImGui::TextUnformatted(ICON_MDI_REPEAT "  SYNC");
+                    ImGui::PopStyleColor();
+                    ImGui::PopFont();
+
+                    ImGui::Dummy(ImVec2(0, 3.0f));
+
+                    ImGui::PushFont(render::FontSmall);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapWidth);
+
+                    ImGui::TextUnformatted(
+                        "Offline only. Your vault is a file - sync it yourself (Dropbox, Syncthing, "
+                        "etc.) or don't. If you want managed sync plus mobile and web, there's a "
+                        "$1.99/mo cloud version. Same crypto. This app doesn't need it.");
+
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopStyleColor();
+                    ImGui::PopFont();
+
+                    ImGui::Unindent(padX);
+                    ImGui::Dummy(ImVec2(0, 6.0f));
                 }
             }
             EndCategoryCard();
