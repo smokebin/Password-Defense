@@ -75,6 +75,10 @@ A zero-knowledge, **fully offline** password manager built with C++ and ImGui. Y
 - Favicon cache transparency: live on-disk size/count readout with one-click **Clear**
 - Disabling favicons stops all new fetches; already-cached icons keep working offline
 
+### Sync
+
+Offline only. Your vault is a file — sync it yourself (Dropbox/Syncthing/etc.) or don't. If you want managed sync + mobile + web, there's a $1.99/mo cloud version. Same crypto. This app doesn't need it.
+
 ### Desktop Integration
 - System tray (minimize/close to tray, right-click menu)
 - Start on boot, start minimized, always-on-top
